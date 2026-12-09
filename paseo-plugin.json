@@ -1,0 +1,6 @@
+{
+  "id": "paseo-kanban",
+  "name": "项目工作看板",
+  "description": "按项目追踪工作项，在不同主机与 Agent 之间交接执行。",
+  "requirements": { "paseo": ">=0.19.1" }
+}
