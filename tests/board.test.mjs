@@ -22,3 +22,38 @@ test("one project board, stale writes rejected, failed edits rolled back", () =>
   assert.equal(db.get(first.id).cards.length, 1);
   db.close();
 });
+
+test("cross-project list keeps project identity and uses the current stage name", () => {
+  const db = new Store(":memory:");
+  try {
+    db.open("ama", "legacy-workspace");
+    db.open("apiman");
+    db.edit("ama", 0, (board) => {
+      board.cards.push({ id: "a", title: "Update docs", stageId: "backlog" });
+      board.stages[0].name = "Planned";
+    });
+    db.edit("apiman", 0, (board) => {
+      board.cards.push({ id: "b", title: "Update docs", stageId: "backlog" });
+    });
+    assert.deepEqual(
+      db.listCards().sort((a, b) => a.cardId.localeCompare(b.cardId)),
+      [
+        {
+          projectId: "ama",
+          cardId: "a",
+          title: "Update docs",
+          stage: "Planned",
+        },
+        {
+          projectId: "apiman",
+          cardId: "b",
+          title: "Update docs",
+          stage: "Backlog",
+        },
+      ],
+    );
+    assert.equal(db.open("ama").cards[0].id, "a");
+  } finally {
+    db.close();
+  }
+});

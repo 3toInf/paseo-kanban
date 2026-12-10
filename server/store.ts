@@ -8,7 +8,7 @@ export class Store {
       "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS boards (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
     );
   }
-  open(id: string, workspaceId: string): Board {
+  open(id: string, workspaceId?: string): Board {
     const b: Board = {
       id,
       workspaceId,
@@ -54,6 +54,22 @@ export class Store {
       this.db.exec("ROLLBACK");
       throw e;
     }
+  }
+  listCards() {
+    return this.db
+      .prepare(`
+      SELECT b.id AS projectId, json_extract(c.value,'$.id') AS cardId,
+             json_extract(c.value,'$.title') AS title, json_extract(s.value,'$.name') AS stage
+      FROM boards b, json_each(b.body,'$.cards') c, json_each(b.body,'$.stages') s
+      WHERE json_extract(s.value,'$.id') = json_extract(c.value,'$.stageId')
+    `)
+      .all()
+      .map((row) => ({
+        projectId: String(row.projectId),
+        cardId: String(row.cardId),
+        title: String(row.title),
+        stage: String(row.stage),
+      }));
   }
   pendingBoards(): string[] {
     return this.db

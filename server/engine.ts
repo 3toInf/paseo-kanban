@@ -1,6 +1,6 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { Board, Run } from "../shared/board.ts";
-import { resolveRevision, verifyCheckout } from "./git.ts";
+import { resolveRevision, verifyCheckout, sourceDirectory } from "./git.ts";
 import { active, start } from "./workflow.ts";
 import type { Store } from "./store.ts";
 type Api = PluginHandlerContext["paseo"];
@@ -61,12 +61,10 @@ export class Engine {
       const target = run.assignment.target;
       let agent = remote.agents.ref(run.agentId);
       if (run.status === "preparing") {
-        const source = api.workspaces.ref(card.workspaceId);
-        await source.refresh();
-        if (source.projectId !== id || !source.directory)
-          throw Error("主 workspace 已不可用");
-        if (!run.sha)
-          update({ sha: await resolveRevision(source.directory, run.ref) });
+        if (!run.sha) {
+          const source = await sourceDirectory(api, id, card.workspaceId);
+          update({ sha: await resolveRevision(source, run.ref) });
+        }
         await verifyCheckout(workspace.terminals, run.sha);
         if (target.kind === "existing") {
           await agent.refresh();

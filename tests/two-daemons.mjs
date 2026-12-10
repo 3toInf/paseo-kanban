@@ -107,7 +107,9 @@ try {
   const open = handlers.get("board.open"),
     edit = handlers.get("board.edit"),
     read = handlers.get("board.read");
-  let board = await open({ workspaceId: wa.id });
+  await wa.refresh();
+  let board = await open({ projectId: wa.projectId });
+  assert.equal((await open({ workspaceId: wa.id })).id, board.id);
   const act = async (change) => {
     board = await edit({
       id: board.id,
@@ -144,7 +146,6 @@ try {
   }
   await act({
     kind: "addCard",
-    workspaceId: wa.id,
     title: "Checkout verification",
     description: "Verify HEAD",
   });

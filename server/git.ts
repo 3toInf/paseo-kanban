@@ -67,3 +67,21 @@ export async function verifyCheckout(
     await terminal.kill().catch(() => {});
   }
 }
+
+export async function sourceDirectory(
+  api: import("@getpaseo/client").PaseoApi,
+  projectId: string,
+  workspaceId?: string,
+) {
+  if (workspaceId) {
+    const workspace = api.workspaces.ref(workspaceId);
+    await workspace.refresh();
+    if (workspace.projectId === projectId && workspace.directory)
+      return workspace.directory;
+    throw Error("原工作项的代码 workspace 已不可用");
+  }
+  const { projects } = await api.projects.list();
+  const project = projects.find((entry) => entry.projectId === projectId);
+  if (!project?.projectRootPath) throw Error("项目目录已不可用");
+  return project.projectRootPath;
+}

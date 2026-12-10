@@ -1,22 +1,24 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import {
   usePaseo,
   useRpc,
   type PluginSurfaceProps,
 } from "@getpaseo/plugin/client";
+import { Modal } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   openBoard,
   readBoard,
   editBoard,
+  listCards,
   type Board,
   type Edit,
   type Assignment,
   type Card,
 } from "../shared/board";
 import { AssignmentPicker } from "./assignment";
-import { Colors, useColors, Button, Field, Row, Label, pages } from "./ui";
+import { Colors, useColors, Button, Field, Row, Label } from "./ui";
 type Stage = Board["stages"][number];
 type Save = (edit: Edit, done?: () => void) => void;
 const states = {
@@ -28,16 +30,138 @@ const states = {
   unknown: "待核实",
   closed: "已人工结束",
 };
+function EditorDialog({
+  title,
+  children,
+  cancel,
+  submit,
+  action,
+  valid,
+  pending,
+  error,
+}: {
+  title: string;
+  children: ReactNode;
+  cancel: () => void;
+  submit: () => void;
+  action: string;
+  valid: boolean;
+  pending: boolean;
+  error?: string;
+}) {
+  const colors = useColors();
+  return (
+    <Modal
+      title={title}
+      open
+      onOpenChange={(open) => {
+        if (!open && !pending) cancel();
+      }}
+    >
+      <Modal.Content
+        scrollable={false}
+        contentContainerStyle={{ flex: 1, padding: 16, gap: 12 }}
+      >
+        <Colors.Provider value={colors}>
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ gap: 8 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {children}
+          </ScrollView>
+          {error && <Label>{error}</Label>}
+          <Row>
+            <Button label="取消" onPress={cancel} disabled={pending} />
+            <Button
+              label={pending ? "保存中…" : action}
+              onPress={submit}
+              disabled={pending || !valid}
+            />
+          </Row>
+        </Colors.Provider>
+      </Modal.Content>
+    </Modal>
+  );
+}
+function CardEditor({
+  save,
+  cancel,
+  pending,
+  error,
+  projects,
+}: {
+  save: (
+    edit: Extract<Edit, { kind: "addCard" }>,
+    done: () => void,
+    projectId?: string,
+  ) => void;
+  projects?: Map<string, string>;
+  cancel: () => void;
+  pending: boolean;
+  error?: string;
+}) {
+  const [projectId, setProjectId] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  return (
+    <EditorDialog
+      title="新建工作项"
+      action="创建工作项"
+      cancel={cancel}
+      valid={!!title.trim() && (!projects || projects.has(projectId))}
+      pending={pending}
+      error={error}
+      submit={() =>
+        save(
+          { kind: "addCard", title, description },
+          cancel,
+          projectId || undefined,
+        )
+      }
+    >
+      {projects && (
+        <>
+          <Label strong>所属项目</Label>
+          <Row>
+            {[...projects].map(([id, name]) => (
+              <Button
+                key={id}
+                label={name}
+                selected={projectId === id}
+                disabled={pending}
+                onPress={() => setProjectId(id)}
+              />
+            ))}
+          </Row>
+        </>
+      )}
+      <Field label="工作项标题" value={title} onChange={setTitle} />
+      <Field
+        label="描述与验收条件"
+        value={description}
+        onChange={setDescription}
+        multi
+      />
+    </EditorDialog>
+  );
+}
 function StageEditor({
   stage,
   board,
   origin,
   save,
+  cancel,
+  pending,
+  error,
 }: {
   stage?: Stage;
   board: Board;
   origin: string;
   save: Save;
+  cancel: () => void;
+  pending: boolean;
+  error?: string;
 }) {
   const [name, setName] = useState(stage?.name || "");
   const [instructions, setInstructions] = useState(stage?.instructions || "");
@@ -48,13 +172,38 @@ function StageEditor({
     String(stage ? board.stages.indexOf(stage) + 1 : board.stages.length + 1),
   );
   return (
-    <View style={{ gap: 8 }}>
+    <EditorDialog
+      title={stage ? "阶段设置" : "添加阶段列"}
+      action="保存阶段"
+      valid={
+        !!name.trim() &&
+        /^\d+$/.test(position) &&
+        Number.isSafeInteger(Number(position)) &&
+        Number(position) > 0
+      }
+      cancel={cancel}
+      pending={pending}
+      error={error}
+      submit={() =>
+        save(
+          {
+            kind: "stage",
+            stageId: stage?.id ?? null,
+            name,
+            instructions,
+            assignment,
+            position: Number(position) - 1,
+          },
+          cancel,
+        )
+      }
+    >
       <Field label="阶段名称" value={name} onChange={setName} />
       <Field
         label="阶段任务说明"
-        multi
         value={instructions}
         onChange={setInstructions}
+        multi
       />
       <Field
         label="列顺序（从 1 开始）"
@@ -66,23 +215,7 @@ function StageEditor({
         value={assignment}
         change={setAssignment}
       />
-      <Button
-        label="保存阶段"
-        disabled={
-          !name.trim() || !/^\d+$/.test(position) || Number(position) < 1
-        }
-        onPress={() =>
-          save({
-            kind: "stage",
-            stageId: stage?.id || null,
-            name,
-            instructions,
-            assignment,
-            position: Number(position) - 1,
-          })
-        }
-      />
-    </View>
+    </EditorDialog>
   );
 }
 function Detail({
@@ -123,7 +256,6 @@ function Detail({
   return (
     <View style={{ gap: 8 }}>
       <Label>{card.description}</Label>
-      <Label>主 workspace · {card.workspaceId}</Label>
       <Label strong>目标阶段</Label>
       <Row>
         {board.stages.map((s) => (
@@ -234,11 +366,11 @@ function Detail({
 }
 function BoardView({
   initial,
-  workspaceId,
+  initialCardId,
   view,
 }: {
   initial: Board;
-  workspaceId: string;
+  initialCardId?: string;
   view: PluginSurfaceProps;
 }) {
   const c = useColors();
@@ -262,59 +394,66 @@ function BoardView({
       );
     },
     onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["kanban-all", view.host.id],
+      });
       void q.refetch();
     },
   });
   const save: Save = (e, done) => {
     if (!mutation.isPending) mutation.mutate(e, { onSuccess: () => done?.() });
   };
-  const [adding, setAdding] = useState(false);
-  const [title, setTitle] = useState("");
-  const [desc, setDesc] = useState("");
-  const [config, setConfig] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [column, setColumn] = useState("backlog");
+  const [editor, setEditor] = useState<
+    { kind: "card" } | { kind: "stage"; stageId?: string } | null
+  >(null);
+  const openEditor = (next: NonNullable<typeof editor>) => {
+    mutation.reset();
+    setEditor(next);
+  };
+  const closeEditor = () => setEditor(null);
+  const [selected, setSelected] = useState(initialCardId ?? null);
+  const [column, setColumn] = useState(
+    initial.cards.find((card) => card.id === initialCardId)?.stageId ??
+      "backlog",
+  );
   const columns = view.layout.compact
     ? b.stages.filter((s) => s.id === column)
     : b.stages;
   return (
     <View style={{ gap: 10 }}>
       <Row>
-        <Button label="新建工作项" onPress={() => setAdding(!adding)} />
         <Button
-          label="添加阶段"
-          onPress={() => setConfig(config === "+" ? null : "+")}
+          label="新建工作项"
+          disabled={!!editor || mutation.isPending}
+          onPress={() => openEditor({ kind: "card" })}
+        />
+        <Button
+          label="添加阶段列"
+          disabled={!!editor || mutation.isPending}
+          onPress={() => openEditor({ kind: "stage" })}
         />
       </Row>
-      {adding && (
-        <View style={{ gap: 6 }}>
-          <Field label="工作项标题" value={title} onChange={setTitle} />
-          <Field label="描述与验收条件" value={desc} multi onChange={setDesc} />
-          <Button
-            label="创建工作项"
-            disabled={!title.trim() || mutation.isPending}
-            onPress={() =>
-              save(
-                { kind: "addCard", title, description: desc, workspaceId },
-                () => {
-                  setTitle("");
-                  setDesc("");
-                  setAdding(false);
-                },
-              )
-            }
-          />
-        </View>
-      )}
-      {config === "+" && (
-        <StageEditor
-          board={b}
-          origin={view.host.id}
-          save={(e) => save(e, () => setConfig(null))}
+      {editor?.kind === "card" && (
+        <CardEditor
+          save={save}
+          cancel={closeEditor}
+          pending={mutation.isPending}
+          error={mutation.error?.message}
         />
       )}
-      {(q.error || mutation.error) && (
-        <Label>{(q.error || mutation.error)?.message}</Label>
+      {editor?.kind === "stage" && (
+        <StageEditor
+          stage={b.stages.find((s) => s.id === editor.stageId)}
+          board={b}
+          origin={view.host.id}
+          save={save}
+          cancel={closeEditor}
+          pending={mutation.isPending}
+          error={mutation.error?.message}
+        />
+      )}
+      {(q.error || (!editor && mutation.error)) && (
+        <Label>{q.error?.message || mutation.error?.message}</Label>
       )}
       {view.layout.compact && (
         <Row>
@@ -355,17 +494,10 @@ function BoardView({
               </Label>
               <Button
                 label="阶段设置"
-                onPress={() => setConfig(config === s.id ? null : s.id)}
+                disabled={!!editor || mutation.isPending}
+                onPress={() => openEditor({ kind: "stage", stageId: s.id })}
               />
             </Row>
-            {config === s.id && (
-              <StageEditor
-                stage={s}
-                board={b}
-                origin={view.host.id}
-                save={(e) => save(e, () => setConfig(null))}
-              />
-            )}
             {b.cards
               .filter((card) => card.stageId === s.id)
               .map((card) => {
@@ -411,21 +543,179 @@ function BoardView({
     </View>
   );
 }
+const defaultColumns = ["Backlog", "Todo", "Doing", "Review", "Test", "Done"];
+function AllProjects({
+  origin,
+  compact,
+  names,
+  openCard,
+}: {
+  origin: string;
+  compact: boolean;
+  names: Map<string, string>;
+  openCard: (projectId: string, cardId: string) => void;
+}) {
+  const colors = useColors();
+  const [selected, setSelected] = useState("Backlog");
+  const [creating, setCreating] = useState(false);
+  const open = useRpc(openBoard);
+  const edit = useRpc(editBoard);
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: async ({
+      projectId,
+      change,
+    }: {
+      projectId: string;
+      change: Extract<Edit, { kind: "addCard" }>;
+    }) => {
+      const board = await open({ projectId });
+      return edit({ id: board.id, revision: board.revision, edit: change });
+    },
+    onSuccess: (board) => {
+      setSelected(
+        board.stages.find((stage) => stage.id === "backlog")?.name ?? "Backlog",
+      );
+      void queryClient.invalidateQueries({
+        queryKey: ["kanban-board", origin, board.id],
+      });
+    },
+    onSettled: () => {
+      void result.refetch();
+    },
+  });
+  const list = useRpc(listCards);
+  const result = useQuery({
+    queryKey: ["kanban-all", origin],
+    queryFn: () => list({}),
+    refetchInterval: 3500,
+  });
+  const stages = new Map<string, NonNullable<typeof result.data>>();
+  for (const stage of defaultColumns) stages.set(stage, []);
+  for (const card of result.data ?? []) {
+    if (!names.has(card.projectId)) continue;
+    const cards = stages.get(card.stage) ?? [];
+    cards.push(card);
+    stages.set(card.stage, cards);
+  }
+  const activeStage = stages.has(selected) ? selected : "Backlog";
+  const columns = compact
+    ? [...stages].filter(([stage]) => stage === activeStage)
+    : [...stages];
+  return (
+    <View style={{ gap: 12 }}>
+      <Button
+        label="新建工作项"
+        disabled={!names.size || creating}
+        onPress={() => {
+          mutation.reset();
+          setCreating(true);
+        }}
+      />
+      {creating && (
+        <CardEditor
+          projects={names}
+          cancel={() => setCreating(false)}
+          pending={mutation.isPending}
+          error={mutation.error?.message}
+          save={(change, done, projectId) => {
+            if (projectId)
+              mutation.mutate({ projectId, change }, { onSuccess: done });
+          }}
+        />
+      )}
+      {result.error && <Label>{result.error.message}</Label>}
+      {compact && (
+        <Row>
+          {[...stages.keys()].map((stage) => (
+            <Button
+              key={stage}
+              label={stage}
+              selected={stage === activeStage}
+              onPress={() => setSelected(stage)}
+            />
+          ))}
+        </Row>
+      )}
+      <ScrollView
+        horizontal={!compact}
+        contentContainerStyle={{
+          gap: 12,
+          alignItems: "flex-start",
+          flexDirection: compact ? "column" : "row",
+        }}
+      >
+        {columns.map(([stage, cards]) => (
+          <View
+            key={stage}
+            style={{
+              width: compact ? "100%" : 300,
+              minHeight: 92,
+              padding: 10,
+              gap: 8,
+              borderWidth: 1,
+              borderRadius: 8,
+              borderColor: colors.border,
+            }}
+          >
+            <Label strong>
+              {stage} · {cards.length}
+            </Label>
+            {cards.map((card) => (
+              <Button
+                key={card.cardId}
+                label={`${card.title} · ${names.get(card.projectId)}`}
+                onPress={() => openCard(card.projectId, card.cardId)}
+              />
+            ))}
+          </View>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
 export function Kanban(view: PluginSurfaceProps & { workspaceId?: string }) {
   const api = usePaseo();
   const open = useRpc(openBoard);
-  const [selected, select] = useState("");
-  const workspaceId = view.workspaceId || selected;
-  const spaces = useQuery({
-    queryKey: ["kanban-local", view.host.id],
+  const [mode, setMode] = useState<"project" | "all">("project");
+  const [selection, select] = useState<{
+    projectId: string;
+    cardId?: string;
+  }>();
+  const projects = useQuery({
+    queryKey: ["kanban-projects", view.host.id],
     enabled: !view.workspaceId,
-    queryFn: () =>
-      pages((cursor) => api.workspaces.list({ page: { cursor, limit: 100 } })),
+    queryFn: async () =>
+      (await api.projects.list()).projects
+        .map((project) => ({
+          id: project.projectId,
+          name: project.projectCustomName || project.projectDisplayName,
+          path: project.projectRootPath,
+        }))
+        .sort(
+          (a, b) =>
+            a.name.localeCompare(b.name) || a.path.localeCompare(b.path),
+        ),
   });
+  const names = new Map(
+    projects.data?.map((project) => [project.id, project.name]),
+  );
+  const projectId =
+    selection && names.has(selection.projectId)
+      ? selection.projectId
+      : projects.data?.[0]?.id;
+  const boardInput = view.workspaceId
+    ? { workspaceId: view.workspaceId }
+    : projectId
+      ? { projectId }
+      : null;
   const project = useQuery({
-    queryKey: ["kanban-open", view.host.id, workspaceId],
-    enabled: !!workspaceId,
-    queryFn: () => open({ workspaceId }),
+    queryKey: ["kanban-open", view.host.id, boardInput],
+    enabled: !!boardInput && mode === "project",
+    queryFn: () => {
+      if (!boardInput) throw Error("请选择项目");
+      return open(boardInput);
+    },
   });
   return (
     <Colors.Provider value={view.theme.colors}>
@@ -435,30 +725,62 @@ export function Kanban(view: PluginSurfaceProps & { workspaceId?: string }) {
       >
         {!view.workspaceId && (
           <>
-            <Label strong>选择项目 workspace</Label>
             <Row>
-              {spaces.data?.map((w) => (
-                <Button
-                  key={w.id}
-                  label={`${w.projectDisplayName} / ${w.name}`}
-                  selected={workspaceId === w.id}
-                  onPress={() => select(w.id)}
-                />
-              ))}
+              <Button
+                label="按项目"
+                selected={mode === "project"}
+                onPress={() => setMode("project")}
+              />
+              <Button
+                label="全部项目"
+                selected={mode === "all"}
+                onPress={() => setMode("all")}
+              />
             </Row>
-            {spaces.data?.length === 0 && (
-              <Label>当前主机还没有 workspace。</Label>
+            {mode === "project" && (
+              <Row>
+                {projects.data?.map((p) => (
+                  <Button
+                    key={p.id}
+                    label={
+                      projects.data.filter((other) => other.name === p.name)
+                        .length > 1
+                        ? `${p.name} · ${p.path}`
+                        : p.name
+                    }
+                    selected={projectId === p.id}
+                    onPress={() => select({ projectId: p.id })}
+                  />
+                ))}
+              </Row>
             )}
+            {projects.data?.length === 0 && <Label>当前主机还没有项目。</Label>}
+            {projects.error && <Label>{projects.error.message}</Label>}
           </>
         )}
-        {(project.error || spaces.error) && (
-          <Label>{(project.error || spaces.error)?.message}</Label>
+        {mode === "all" && (
+          <AllProjects
+            origin={view.host.id}
+            compact={view.layout.compact}
+            names={names}
+            openCard={(projectId, cardId) => {
+              select({ projectId, cardId });
+              setMode("project");
+            }}
+          />
         )}
-        {project.data && (
+        {mode === "project" && project.error && (
+          <Label>{project.error.message}</Label>
+        )}
+        {mode === "project" && project.data && (
           <BoardView
-            key={project.data.id}
+            key={`${project.data.id}:${selection?.cardId ?? ""}`}
             initial={project.data}
-            workspaceId={workspaceId}
+            initialCardId={
+              selection?.projectId === project.data.id
+                ? selection.cardId
+                : undefined
+            }
             view={view}
           />
         )}

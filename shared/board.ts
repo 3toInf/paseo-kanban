@@ -45,7 +45,7 @@ const card = z.object({
   id,
   title,
   description: note,
-  workspaceId: id,
+  workspaceId: id.optional(),
   stageId: id,
   ref: z.string(),
   pinnedSha: z.string().optional(),
@@ -56,7 +56,7 @@ const card = z.object({
 export type Card = z.infer<typeof card>;
 export const board = z.object({
   id,
-  workspaceId: id,
+  workspaceId: id.optional(),
   revision: z.number().int(),
   stages: z.array(stage),
   cards: z.array(card),
@@ -64,7 +64,7 @@ export const board = z.object({
 export type Board = z.infer<typeof board>;
 export const openBoard = defineRpc({
   name: "board.open",
-  input: z.object({ workspaceId: id }),
+  input: z.union([z.object({ projectId: id }), z.object({ workspaceId: id })]),
   output: board,
 });
 export const readBoard = defineRpc({
@@ -77,7 +77,7 @@ const edit = z.discriminatedUnion("kind", [
     kind: z.literal("addCard"),
     title,
     description: note,
-    workspaceId: id,
+    workspaceId: id.optional(),
   }),
   z.object({
     kind: z.literal("stage"),
@@ -108,4 +108,17 @@ export const editBoard = defineRpc({
   name: "board.edit",
   input: z.object({ id, revision: z.number().int(), edit }),
   output: board,
+});
+
+export const listCards = defineRpc({
+  name: "board.cards.list",
+  input: z.object({}),
+  output: z.array(
+    z.object({
+      projectId: id,
+      cardId: id,
+      title,
+      stage: title,
+    }),
+  ),
 });

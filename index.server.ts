@@ -2,10 +2,10 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { openBoard, readBoard, editBoard } from "./shared/board.ts";
+import { openBoard, readBoard, editBoard, listCards } from "./shared/board.ts";
 import { Store } from "./server/store.ts";
 import { Engine } from "./server/engine.ts";
-import { resolveRevision } from "./server/git.ts";
+import { resolveRevision, sourceDirectory } from "./server/git.ts";
 import { apply } from "./server/workflow.ts";
 export default function contribute(server: PluginServerContext) {
   const root = join(
@@ -35,8 +35,19 @@ export default function contribute(server: PluginServerContext) {
     }, 3500);
     timer.unref();
   }
-  server.handle(openBoard, async ({ workspaceId }, { paseo }) => {
+  server.handle(listCards, (_, { paseo }) => {
     wake(paseo);
+    return db.listCards();
+  });
+  server.handle(openBoard, async (input, { paseo }) => {
+    wake(paseo);
+    if ("projectId" in input) {
+      const { projects } = await paseo.projects.list();
+      if (!projects.some((project) => project.projectId === input.projectId))
+        throw Error("找不到项目");
+      return db.open(input.projectId);
+    }
+    const { workspaceId } = input;
     const w = paseo.workspaces.ref(workspaceId);
     await w.refresh();
     if (!w.projectId) throw Error("workspace 未关联项目");
@@ -48,7 +59,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(editBoard, async ({ id, revision, edit }, { paseo }) => {
     wake(paseo);
-    if (edit.kind === "addCard") {
+    if (edit.kind === "addCard" && edit.workspaceId) {
       const w = paseo.workspaces.ref(edit.workspaceId);
       await w.refresh();
       if (w.projectId !== id) throw Error("请选择本项目的 workspace");
@@ -77,11 +88,10 @@ export default function contribute(server: PluginServerContext) {
     if (edit.kind === "move" && edit.ref) {
       const card = db.get(id).cards.find((c) => c.id === edit.cardId);
       if (!card) throw Error("找不到工作项");
-      const source = paseo.workspaces.ref(card.workspaceId);
-      await source.refresh();
-      if (source.projectId !== id || !source.directory)
-        throw Error("主 workspace 已不可用");
-      pin = await resolveRevision(source.directory, edit.ref);
+      pin = await resolveRevision(
+        await sourceDirectory(paseo, id, card.workspaceId),
+        edit.ref,
+      );
     }
     db.edit(id, revision, (b) => {
       apply(b, edit);
